@@ -4,15 +4,28 @@
 svg2drawio - SVG to Draw.io (and Draw.io Editable SVG) Converter
 ===============================================================
 
-将 SVG 架构图 / 流程图批量或单文件转换为 Draw.io 原生可编辑图形文件（.drawio 及 .drawio.svg）。
+Converts SVG architecture diagrams/flowcharts either individually or
+in batches into native, editable Draw.io files (.drawio and .drawio.svg).
 
-核心特性：
-1. 100% 原生矢量图元提取：矩形卡片、圆角、标签徽标、文本块、连接线、开放式与闭合式箭头。
-2. 双页面结构：
-   - 第 1 页：原生可编辑矢量图层（文本、图形、连线均可双击自由修改）。
-   - 第 2 页：原始设计底图参考（锁定图层，方便 1:1 对照比对）。
-3. 自动生成 .drawio.svg：利用本地 Draw.io 桌面端导出内嵌 mxfile 模型的正式 editable SVG。
-4. 离线零依赖：仅使用 Python 标准库（ElementTree、re、html、base64、subprocess），无需第三方 Python 包。
+Key features:
+1. 100% Native Vector Element Extraction: Supports rectangular cards,
+   rounded corners, labels/logos, text blocks, connectors, and both
+   open and closed arrowheads.
+
+2. Dual-Page Structure:
+
+  - Page 1: Native, editable vector layer (text, shapes, and
+    connectors can be freely modified via double-click).
+  - Page 2: Original design reference (locked layer, provided
+    for 1:1 visual comparison).
+
+3. Automatic .drawio.svg generation: produces official,
+   editable SVGs with embedded `mxfile` models by leveraging the
+   local Draw.io desktop application.
+
+4. Offline, zero-Dependency: relies exclusively on Python's
+   standard library (ElementTree, re, html, base64, subprocess) with
+   no third-party Python packages required.
 """
 
 import os
@@ -27,7 +40,7 @@ import subprocess
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-# 确保在 Windows 控制台下输出中文正常
+# Ensure proper Chinese character output in Windows consoles
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -41,7 +54,7 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
 
 
 def find_drawio_executable(custom_path=None):
-    """自动查找本地 draw.io.exe 安装路径。"""
+    """Automatically locate the local installation path of draw.io.exe."""
     if custom_path and os.path.isfile(custom_path):
         return custom_path
 
@@ -49,12 +62,12 @@ def find_drawio_executable(custom_path=None):
     if env_path and os.path.isfile(env_path):
         return env_path
 
-    # PATH 环境变量检查
+    # PATH Environment Variable Check
     which_drawio = shutil.which("draw.io") or shutil.which("drawio")
     if which_drawio:
         return which_drawio
 
-    # Windows 常见默认安装路径
+    # Common default installation paths on Windows
     candidates = []
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
@@ -76,7 +89,7 @@ def find_drawio_executable(custom_path=None):
 
 
 def parse_svg_color(val, css_vars=None):
-    """规范化解析 SVG 颜色值。"""
+    """Normalize the parsing of SVG color values."""
     if not val or val == "none":
         return "none"
     val = val.strip()
@@ -93,7 +106,11 @@ def parse_svg_color(val, css_vars=None):
 
 
 def parse_font_size(fs_str, default=14.0, base_em=14.0, min_size=11.0):
-    """规范化解析字号，支持 px, pt, em, rem, %，支持 Visio 等工程软件字号校准与防隐形字。"""
+    """
+Standardizes the parsing of font sizes, with support for units
+including px, pt, em, rem, and %; also enables font size
+calibration for engineering software (such as Visio) and
+prevents the occurrence of "invisible" text."""
     if not fs_str:
         return default
     fs_str = str(fs_str).strip()
@@ -110,12 +127,17 @@ def parse_font_size(fs_str, default=14.0, base_em=14.0, min_size=11.0):
         val = (num / 100.0) * base_em
     else:
         val = num
-    # 保证字号永远不小于 min_size 像素，避免 0px 或极小字体导致的文字不可见
+    # Ensure the font size is never smaller than `min_size` pixels,
+    # preventing text from becoming invisible due to a 0px or
+    # extremely small font size.
     return max(min_size, val)
 
 
 def extract_svg_text_lines(elem):
-    """提取 SVG text 节点的各行文本，精确识别 tspan 换行结构与行内文本。"""
+    """
+Extract the text from each line within an SVG `text` node,
+accurately identifying line breaks defined by `tspan`
+elements as well as the text contained within those lines."""
     tspans = list(elem.findall('tspan'))
     if not tspans:
         raw = "".join(elem.itertext()).strip()
@@ -131,7 +153,9 @@ def extract_svg_text_lines(elem):
         txt = "".join(ts.itertext()).strip()
         if not txt:
             continue
-        # 如果 tspan 声明了 dy、y 或为首行，则视为新行；否则拼接同行
+        # If a `tspan` specifies `dy` or `y`, or is the first line,
+        # it is treated as a new line; otherwise, it is appended to
+        # the current line.
         if ts.attrib.get('dy') or ts.attrib.get('y') or not lines:
             lines.append(txt)
         else:
@@ -145,7 +169,7 @@ def extract_svg_text_lines(elem):
 
 
 def parse_transform(transform_str):
-    """解析 SVG 变换（支持 translate(dx, dy)）。"""
+    """Parses SVG transformations (supports translate(dx, dy))."""
     if not transform_str:
         return 0.0, 0.0
     dx, dy = 0.0, 0.0
@@ -157,7 +181,9 @@ def parse_transform(transform_str):
 
 
 def parse_path_points(d_str, dx=0.0, dy=0.0):
-    """从 piecewise 线性路径提取控制点序列（支持 M, L, H, V, Z）。"""
+    """
+Extract a sequence of control points from a
+piecewise linear path (supports M, L, H, V, Z)."""
     tokens = re.findall(r'([a-zA-Z])|([-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?)', d_str)
     stream = []
     for cmd, num in tokens:
@@ -211,7 +237,7 @@ def parse_path_points(d_str, dx=0.0, dy=0.0):
 
 
 def parse_inline_styles(style_str):
-    """解析 style 字符串为键值字典。"""
+    """Parse a style string into a dictionary of key-value pairs."""
     res = {}
     if not style_str:
         return res
@@ -224,7 +250,9 @@ def parse_inline_styles(style_str):
 
 
 def get_attr(elem, attr_name, css_dict=None, default=None):
-    """综合获取属性值（优先 XML 属性，其次 style，最后 CSS 类选择器）。"""
+    """Retrieve attribute values using a combined approach
+(prioritizing XML attributes, followed by `style` attributes,
+and finally CSS class selectors)."""
     if attr_name in elem.attrib:
         return elem.attrib[attr_name]
     style_attr = elem.attrib.get('style', '')
@@ -242,18 +270,19 @@ def get_attr(elem, attr_name, css_dict=None, default=None):
 
 
 def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
-    """将单个 SVG 文件解析并构建为 Draw.io 标准 XML 字符串。"""
+    """Parse an individual SVG file and construct it
+into a standard Draw.io XML string."""
     with open(svg_path, 'rb') as f:
         svg_bytes = f.read()
 
     tree = ET.fromstring(svg_bytes)
 
-    # 去除命名空间前缀
+    # Remove namespace prefix
     for elem in tree.iter():
         if '}' in elem.tag:
             elem.tag = elem.tag.split('}', 1)[1]
 
-    # 解析画布尺寸
+    # Parsing Canvas Dimensions
     width_str = tree.attrib.get('width', '')
     height_str = tree.attrib.get('height', '')
     viewbox = tree.attrib.get('viewBox', '')
@@ -272,7 +301,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
     title_elem = tree.find('title')
     title_text = title_elem.text if title_elem is not None and title_elem.text else os.path.splitext(os.path.basename(svg_path))[0]
 
-    # 解析 CSS 样式定义
+    # Parsing CSS Style Definitions
     css_dict = {}
     for style_tag in tree.iter('style'):
         if style_tag.text:
@@ -280,7 +309,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
             for sel, decl in matches:
                 css_dict[sel.strip()] = parse_inline_styles(decl)
 
-    # 分析 Arrow Marker 定义
+    # Analyzing Arrow Marker Definitions
     marker_types = {}
     for marker in tree.iter('marker'):
         m_id = marker.attrib.get('id', '')
@@ -293,11 +322,14 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
             else:
                 marker_types[m_id] = 'block'
 
-    # 智能识别是否为 Visio 导出文件，用于字号基准校准（Visio 1em=12pt/12px，普通 SVG 默认 14~16）
+    # Automatically detect whether the file was exported from Visio,
+    # in order to calibrate the font size baseline
+    # (in Visio, 1em = 12pt/12px, whereas standard SVGs typically default to 14-16)
     is_visio = (b'schemas.microsoft.com/visio' in svg_bytes or b'Generated by Microsoft Visio' in svg_bytes)
     base_em = 12.0 if is_visio else 14.0
     min_size = 8.0 if is_visio else 10.0
-    # 0. 检查是否为已内嵌 Draw.io 图表模型的 SVG 文件（Draw.io 官方导出的 editable SVG）
+    # 0. Check whether the file is an SVG containing an embedded Draw.io
+    # diagram model (i.e., an "editable SVG" exported via the official Draw.io tool)
     content_attr = tree.attrib.get('content', '')
     if content_attr:
         try:
@@ -309,7 +341,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
             elif "<mxGraphModel" in decoded:
                 wrapped = (
                     f'<mxfile host="Electron" agent="svg2drawio" pages="1">\n'
-                    f'  <diagram id="editable" name="{html.escape(title_text)}（可编辑）">\n'
+                    f'  <diagram id="editable" name="{html.escape(title_text)}(Editable)">\n'
                     f'{decoded}\n'
                     f'  </diagram>\n'
                     f'</mxfile>'
@@ -318,13 +350,14 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
         except Exception:
             pass
 
-    # 分层收集，确保文本始终位于顶层，避免被矩形卡片遮挡
+    # Collect in layers to ensure that text is always at the
+    # top and avoids being obscured by rectangular cards
     shape_cells = []
     edge_cells = []
     text_cells = []
     cell_idx = 2
 
-    # 递归遍历 SVG 图元，构建 Draw.io mxCell
+    # Recursively traverse SVG elements to construct Draw.io mxCells
     def process_node(elem, cur_dx=0.0, cur_dy=0.0):
         nonlocal cell_idx
         tag = elem.tag
@@ -342,7 +375,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 process_node(child, t_dx, t_dy)
             return
 
-        # 1. 矩形元素
+        # 1. Rectangular Elements
         if tag == 'rect':
             rx_str = get_attr(elem, 'rx', css_dict, '0')
             rx = float(rx_str) if rx_str else 0.0
@@ -408,7 +441,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 2. 圆形与椭圆
+        # 2. Circles and Ellipses
         elif tag in ('circle', 'ellipse'):
             if tag == 'circle':
                 cx = float(get_attr(elem, 'cx', css_dict, '0')) + t_dx
@@ -433,7 +466,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 3. 文本图元
+        # 3. Text Primitives
         elif tag == 'text':
             lines = extract_svg_text_lines(elem)
             if not lines:
@@ -484,7 +517,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 4. 富文本容器 (foreignObject)
+        # 4. Rich Text Container (foreignObject)
         elif tag == 'foreignObject':
             raw_text = "".join(elem.itertext()).strip()
             if not raw_text or raw_text == "Text is not SVG - cannot display":
@@ -534,7 +567,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 5. 直线图元
+        # 5. Line Primitives
         elif tag == 'line':
             x1 = float(get_attr(elem, 'x1', css_dict, '0')) + t_dx
             y1 = float(get_attr(elem, 'y1', css_dict, '0')) + t_dy
@@ -574,7 +607,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 5. 路径图元（折线、正交线、连接线）
+        # 6. Path Elements (Polylines, Orthogonal Lines, Connectors)
         elif tag == 'path':
             d_str = get_attr(elem, 'd', css_dict, '')
             pts = parse_path_points(d_str, t_dx, t_dy)
@@ -622,7 +655,7 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                 f'</mxCell>'
             )
 
-        # 6. 多边形与折线 (polygon / polyline)
+        # 7. Polygons and Polylines
         elif tag in ('polygon', 'polyline'):
             pts_str = get_attr(elem, 'points', css_dict, '')
             raw_pts = [float(p) for p in re.split(r'[,\s]+', pts_str.strip()) if p]
@@ -652,16 +685,18 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
                     f'</mxCell>'
                 )
 
-    # 遍历顶层子节点
+    # Iterate over top-level child nodes
     for child in tree:
         process_node(child)
 
-    # 严格按照“底图形状 -> 连接线 -> 顶层文字”顺序分层组装，彻底避免文本被卡片遮挡
+    # Strictly follow the order of
+    # "base image shape -> connecting line -> top-level text" to
+    # assemble in layers to completely avoid text being blocked by cards.
     cells = shape_cells + edge_cells + text_cells
 
-    # 组装第 1 页：原生可编辑矢量页面
+    # Assembly Page 1: Native Editable Vector Page
     page1_xml = (
-        f'  <diagram id="editable" name="{html.escape(title_text)}（可编辑）">\n'
+        f'  <diagram id="editable" name="{html.escape(title_text)}(Editable)">\n'
         f'    <mxGraphModel dx="{int(canvas_w)}" dy="{int(canvas_h)}" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="{int(canvas_w)}" pageHeight="{int(canvas_h)}" math="0" shadow="0">\n'
         f'      <root>\n'
         f'        <mxCell id="0" />\n'
@@ -674,11 +709,12 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
 
     pages = [page1_xml]
 
-    # 组装第 2 页：原始底图参考页面（可选，默认开启）
+    # Assembly Page 2: Original Base Map Reference Page
+    # (Optional; enabled by default)
     if include_ref_page:
         b64_orig = base64.b64encode(svg_bytes).decode('utf-8')
         page2_xml = (
-            f'  <diagram id="original-ref" name="原始设计参考（锁定底图）">\n'
+            f'  <diagram id="original-ref" name="Original Design Reference (Locked Base Image)">\n'
             f'    <mxGraphModel dx="{int(canvas_w)}" dy="{int(canvas_h)}" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="{int(canvas_w)}" pageHeight="{int(canvas_h)}" math="0" shadow="0">\n'
             f'      <root>\n'
             f'        <mxCell id="0" />\n'
@@ -698,7 +734,9 @@ def parse_svg_to_drawio_xml(svg_path, include_ref_page=True):
 
 
 def check_is_drawio_svg(svg_path):
-    """检查 SVG 是否已经内嵌原生 Draw.io 模型 (包含 content 属性且为 mxfile/mxGraphModel)。"""
+    """Check whether the SVG already contains an embedded native
+Draw.io model (i.e., it includes a `content` attribute that is
+an `mxfile`/`mxGraphModel`)."""
     try:
         tree = ET.parse(svg_path).getroot()
         for elem in tree.iter():
@@ -714,10 +752,10 @@ def check_is_drawio_svg(svg_path):
 
 
 def convert_file(svg_path, output_dir=None, out_format="both", include_ref_page=True, drawio_exe=None, verbose=False):
-    """转换单个 SVG 文件为 .drawio 和/或 .drawio.svg。"""
+    """Convert a single SVG file to .drawio and/or .drawio.svg."""
     svg_path = os.path.abspath(svg_path)
     if not os.path.isfile(svg_path):
-        print(f"[错误] 文件不存在: {svg_path}")
+        print(f"[Error] File does not exist: {svg_path}")
         return False
 
     base_name = os.path.splitext(os.path.basename(svg_path))[0]
@@ -728,54 +766,57 @@ def convert_file(svg_path, output_dir=None, out_format="both", include_ref_page=
     drawio_svg_path = os.path.join(target_dir, f"{base_name}.drawio.svg")
 
     if verbose:
-        print(f"\n[处理] {os.path.basename(svg_path)}")
+        print(f"\n[deal with] {os.path.basename(svg_path)}")
 
     is_native = check_is_drawio_svg(svg_path)
 
     try:
         xml_content, cell_count = parse_svg_to_drawio_xml(svg_path, include_ref_page=include_ref_page)
     except Exception as e:
-        print(f"[解析失败] {svg_path}: {e}")
+        print(f"[Parsing failed] {svg_path}: {e}")
         return False
 
-    # 写入 .drawio 文件
+    # Write to a .drawio file
     with open(drawio_path, "w", encoding="utf-8") as f:
         f.write(xml_content)
 
-    print(f"  ✓ 已生成可编辑源文件: {os.path.basename(drawio_path)} (图元数: {cell_count})")
+    print(f"+ Editable source file generated: {os.path.basename(drawio_path)} (Number of primitives: {cell_count})")
 
-    # 导出 .drawio.svg
+    # Export .drawio.svg
     if out_format in ("both", "svg"):
         if is_native:
-            # 输入 SVG 本身即为 Draw.io 官方导出的可编辑 SVG，直接复制保持 100% 原始渲染和元数据
+            # The input SVG is an editable SVG file exported directly from Draw.io;
+            # copying it preserves 100% of the original rendering and metadata.
             if os.path.abspath(svg_path) != os.path.abspath(drawio_svg_path):
                 shutil.copy2(svg_path, drawio_svg_path)
-            print(f"  ✓ 已生成可编辑矢量图 (原生内嵌复用): {os.path.basename(drawio_svg_path)}")
+            print(f"  + Editable vector graphic generated (natively embedded for reuse): {os.path.basename(drawio_svg_path)}")
         elif not drawio_exe:
-            print(f"  ! 未找到 draw.io 桌面端可执行程序，跳过 .drawio.svg 生成。您仍可直接在 Draw.io 中打开 .drawio 文件。")
+            print(f"  ! The draw.io desktop executable could not be found; skipping the generation of .drawio.svg files. You can still open .drawio files directly in Draw.io.")
         else:
             try:
                 cmd = [drawio_exe, "-x", "-f", "svg", "-e", "-p", "1", "-o", drawio_svg_path, drawio_path]
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
                 if res.returncode == 0:
-                    print(f"  ✓ 已生成可编辑矢量图: {os.path.basename(drawio_svg_path)}")
+                    print(f"  + Editable vector graphic generated: {os.path.basename(drawio_svg_path)}")
                 else:
                     err_msg = res.stderr.decode("utf-8", errors="ignore")[:200]
-                    print(f"  ! 调用 Draw.io 导出 .drawio.svg 退出码非零 ({res.returncode}): {err_msg}")
+                    print(f"  ! Invoking Draw.io to export .drawio.svg resulted in a non-zero exit code ({res.returncode}): {err_msg}")
             except subprocess.TimeoutExpired:
-                print(f"  ! 调用 Draw.io 导出 .drawio.svg 超时 (20s)，已自动跳过桌面端导出。")
+                print(f"  ! Exporting to .drawio.svg via Draw.io timed out (20s); the desktop-based export has been automatically skipped.")
             except Exception as e:
-                print(f"  ! 调用 Draw.io 导出 .drawio.svg 失败: {e}")
+                print(f"  ! Failed to export .drawio.svg using Draw.io: {e}")
 
-    # 如果仅要求 svg 且生成成功，可根据需求保留或删除中间 .drawio（默认保留更稳妥）
+    # If only an SVG is required and generation is successful,
+    # you may choose to keep or delete the intermediate .drawio
+    # file (keeping it by default is the safer option).
     return True
 
 
 def collect_svg_files(inputs, recursive=False):
-    """收集输入列表中的所有 .svg 文件，自动过滤 .drawio.svg。"""
+    """Collect all .svg files from the input list, automatically filtering out .drawio.svg files."""
     res = []
     for item in inputs:
-        # 支持通配符展开
+        # Supports wildcard expansion
         expanded = glob.glob(item, recursive=recursive) if any(c in item for c in ('*', '?', '[')) else [item]
         for p in expanded:
             p = os.path.abspath(p)
@@ -787,7 +828,7 @@ def collect_svg_files(inputs, recursive=False):
             elif os.path.isfile(p):
                 if p.lower().endswith(".svg") and not p.lower().endswith(".drawio.svg"):
                     res.append(p)
-    # 去重并保持顺序
+    # Remove duplicates while preserving order
     seen = set()
     uniq = []
     for f in res:
@@ -799,38 +840,44 @@ def collect_svg_files(inputs, recursive=False):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="svg2drawio - 将 SVG 架构图/流程图转为 Draw.io 原生可编辑图形 (.drawio & .drawio.svg)",
+        description="svg2drawio - Convert SVG diagrams/flowcharts into native, editable Draw.io graphics (.drawio & .drawio.svg)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-使用示例:
+Usage examples:
   python tools/svg2drawio.py architecture.svg
   python tools/svg2drawio.py path/to/*.svg -o ./dist/
   python tools/svg2drawio.py ./diagrams_dir/ -r
   python tools/svg2drawio.py input.svg --drawio-path "C:/path/to/draw.io.exe"
         """
     )
-    parser.add_argument("inputs", nargs="+", help="输入的 SVG 文件路径、目录或通配符表达式")
-    parser.add_argument("-o", "--output-dir", help="指定输出目录（默认输出到与源 SVG 相同目录）")
+    parser.add_argument("inputs", nargs="+",
+                        help="Input SVG file path, directory, or wildcard expression")
+    parser.add_argument("-o", "--output-dir",
+                        help="Specify the output directory (defaults to the same directory as the source SVG)")
     parser.add_argument("--format", choices=["both", "drawio", "svg"], default="both",
-                        help="输出文件格式: both (同时生成 .drawio 与 .drawio.svg, 默认), drawio (仅 .drawio), svg (仅 .drawio.svg)")
-    parser.add_argument("--no-ref", action="store_true", help="不生成第2页的原始底图参考页面（默认包含）")
-    parser.add_argument("-r", "--recursive", action="store_true", help="递归搜索子目录下的 SVG 文件")
-    parser.add_argument("--drawio-path", help="手动指定 Draw.io 桌面端可执行程序路径 (draw.io.exe)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="输出更详细的转换日志")
+                        help="Output file format: both (generates both .drawio and .drawio.svg - default), drawio (only .drawio), svg (only .drawio.svg)")
+    parser.add_argument("--no-ref", action="store_true",
+                        help="Do not generate the reference base image for page 2 (included by default)")
+    parser.add_argument("-r", "--recursive", action="store_true",
+                        help="Recursively search for SVG files in subdirectories")
+    parser.add_argument("--drawio-path",
+                        help="Manually specify the path to the Draw.io desktop executable (draw.io.exe)")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="Output more detailed conversion logs")
 
     args = parser.parse_args()
 
     files = collect_svg_files(args.inputs, recursive=args.recursive)
     if not files:
-        print("[提示] 未找到符合条件的 SVG 文件。")
+        print("[Note] No matching SVG files found.")
         sys.exit(1)
 
     drawio_exe = find_drawio_executable(args.drawio_path)
     if drawio_exe and args.verbose:
-        print(f"[环境] 检测到 Draw.io 路径: {drawio_exe}")
+        print(f"[Environment] Draw.io path detected: {drawio_exe}")
 
     print(f"============================================================")
-    print(f"  svg2drawio 转换工具: 共找到 {len(files)} 个待转换文件")
+    print(f"  svg2drawio Conversion tool: Found {len(files)} file(s) to be converted")
     print(f"============================================================")
 
     success_cnt = 0
@@ -847,7 +894,7 @@ def main():
             success_cnt += 1
 
     print(f"============================================================")
-    print(f"  完成: 成功 {success_cnt} / 总数 {len(files)}")
+    print(f"  Completed: Success {success_cnt} / total {len(files)}")
     print(f"============================================================")
 
 
